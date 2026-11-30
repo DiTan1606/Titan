@@ -5,6 +5,7 @@ import { useEffect, useMemo } from 'react'
 import { computePlan, type DayKind, dayKindsConfig, type DayKindsConfig, monthDays, monthStart, type Spend, weightsOf } from '@shared/budget.ts'
 import { FLOW_SELECT, type Flow, type IncomeSource, type MonthActual, monthPlan, openingBalance, spendableEffect, toFlow, toSources } from '@shared/cashflow.ts'
 import { buildRecap, type RecapTxn } from '@shared/recap.ts'
+import { useVnDays } from './useVnDays'
 import { type BillCounts, walletBills } from './bills'
 import { supabase } from './supabase'
 
@@ -470,7 +471,7 @@ export function useMonthPlan(month: string) {
       const row = throwIf(
         await supabase
           .from('month_plans')
-          .select('income, savings, created_at, day_kinds, income_sources, carry_over, closed_fixed, extra_to_flex, extra_kept, buffer')
+          .select('income, savings, created_at, day_kinds, income_sources, carry_over, closed_fixed, extra_to_flex, extra_kept, buffer, locked_at')
           .eq('month', month)
           .maybeSingle(),
       ) as {
@@ -484,6 +485,7 @@ export function useMonthPlan(month: string) {
         extra_to_flex: number | null
         extra_kept: number | null
         buffer: number | null
+        locked_at: string | null
       } | null
       return row
         ? {
@@ -498,6 +500,8 @@ export function useMonthPlan(month: string) {
             extraToFlex: Number(row.extra_to_flex ?? 0),
             extraKept: Number(row.extra_kept ?? 0),
             buffer: Number(row.buffer ?? 0),
+            /** V16 · tháng đã chốt (đã mở Tổng kết sau khi tháng kết thúc): chỉ xem */
+            lockedAt: row.locked_at,
           }
         : null
     },
@@ -540,8 +544,13 @@ export const spendableBalance = (wallets: Wallet[] | undefined) =>
 export function useOpeningBalance(month: string, startDay: string) {
   const wallets = useWallets()
   const flows = useMonthFlows(month)
-  if (!wallets.isSuccess || !flows.isSuccess) return null
-  return openingBalance(spendableBalance(wallets.data), flows.data, startDay)
+  // tháng đã qua: lùi số dư về cuối tháng đó trước (trừ giao dịch của các tháng sau)
+  const { today } = useVnDays()
+  const past = month < monthStart(today)
+  const after = useFlowsFrom(past ? nextMonthStart(month) : null)
+  if (!wallets.isSuccess || !flows.isSuccess || (past && !after.isSuccess)) return null
+  const end = spendableBalance(wallets.data) - (past ? (after.data ?? []).reduce((t, f) => t + spendableEffect(f), 0) : 0)
+  return openingBalance(end, flows.data, startDay)
 }
 
 export function useDayPlans(month: string) {
@@ -753,6 +762,12 @@ export async function linkNamedSubcategory(
     .single()
   if (error) throw new Error(error.message)
   return data.id
+}
+
+/** V16 · Chốt tháng (lần đầu mở Tổng kết của tháng đã kết thúc): từ đó kế hoạch tháng này chỉ xem */
+export async function lockMonth(month: string) {
+  const { error } = await supabase.from('month_plans').update({ locked_at: new Date().toISOString() }).eq('month', month).is('locked_at', null)
+  if (error) console.warn('Chốt tháng', error.message)
 }
 
 /** Tháng liền sau của "YYYY-MM-01" */

@@ -1,8 +1,9 @@
+import { useQueryClient } from '@tanstack/react-query'
 import { X } from 'lucide-react'
 import { motion } from 'motion/react'
 import { useEffect, useState } from 'react'
 import { type Recap, SAVINGS_LABEL } from '@shared/recap.ts'
-import { fundsOf, useRecap, useWallets } from '../../lib/data'
+import { fundsOf, lockMonth, useRecap, useWallets } from '../../lib/data'
 import { fundAccountLabel } from '../../lib/funds'
 import { formatVnd } from '../../lib/format'
 import { useVnDays } from '../../lib/useVnDays'
@@ -17,6 +18,13 @@ const dayLabel = (d: string) => `${WEEKDAY[new Date(`${d}T12:00:00+07:00`).getDa
 export function RecapStory(props: { month: string | null; onClose: () => void }) {
   const { today } = useVnDays()
   const recap = useRecap(props.month, today)
+  const qc = useQueryClient()
+  // V16: mở Tổng kết của tháng đã kết thúc = chốt tháng đó (kế hoạch chỉ còn xem)
+  const ended = !!props.month && props.month < `${today.slice(0, 7)}-01`
+  useEffect(() => {
+    if (!ended || !props.month || !recap.data) return
+    lockMonth(props.month).then(() => qc.invalidateQueries({ queryKey: ['plan'] }))
+  }, [ended, props.month, recap.data, qc])
   if (!props.month) return null
   return (
     <motion.div className="fixed inset-0 z-[60] bg-ink-900" initial={{ opacity: 0, scale: 0.96 }} animate={{ opacity: 1, scale: 1 }}>

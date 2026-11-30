@@ -30,6 +30,8 @@ export function MonthPlanDetail(props: { month?: string } = {}) {
   const { month, today, past, plan, result, actual, spends, kinds, dayKinds } = usePlan(realToday, { month: props.month })
   const saved = useSavingsProgress(month)
   const lastDay = past || today === monthDays(month).at(-1)
+  // V16: tháng đã qua vẫn sửa được cho tới khi mở Tổng kết (chốt tháng)
+  const locked = !!plan?.lockedAt
   const recurring = useRecurringItems()
   const categories = useCategories()
   const budgets = useCategoryBudgets()
@@ -94,7 +96,12 @@ export function MonthPlanDetail(props: { month?: string } = {}) {
                 <Lock size={20} strokeWidth={2.4} />
               </span>
               <span className="min-w-0 flex-1">
-                <span className="block font-extrabold">Tháng {Number(month.slice(5, 7))} đã kết thúc</span>
+                <span className="block font-extrabold">
+                  Tháng {Number(month.slice(5, 7))} {locked ? 'đã chốt' : 'đã kết thúc'}
+                </span>
+                <span className="block text-xs font-semibold text-ink-400">
+                  {locked ? 'Đã xem Tổng kết nên chỉ xem lại được.' : 'Vẫn sửa được. Mở Tổng kết tháng là chốt, không sửa nữa.'}
+                </span>
                 <span className="block text-sm text-ink-500">
                   Chi linh hoạt {formatVnd(result.flexibleSpent)} / {formatVnd(result.flexibleBudget)}
                   {result.surplus + result.todayLeft !== 0 &&
@@ -136,9 +143,9 @@ export function MonthPlanDetail(props: { month?: string } = {}) {
           <DaySummarySheet day={summaryDay} kinds={kinds} beforePlan={!!summaryDay && summaryDay.date < (actual?.startDay ?? plan!.createdDay)} onClose={() => setSummaryDay(null)} />
           <KindPicker day={pickDay?.date ?? null} current={pickDay?.kind ?? 'normal'} kinds={kinds} onPick={pickKind} onClose={() => setPickDay(null)} />
 
-          {actual && <MonthCard month={month} today={today} result={result} actual={actual} onEdit={past ? undefined : () => setEditingPlan(true)} />}
-          {actual && <ExtraCard month={month} actual={actual} />}
-          {actual && <IncomeCard month={month} actual={actual} today={today} categories={cats} />}
+          {actual && <MonthCard month={month} today={today} result={result} actual={actual} onEdit={locked ? undefined : () => setEditingPlan(true)} readOnly={locked} />}
+          {actual && !locked && <ExtraCard month={month} actual={actual} />}
+          {actual && <IncomeCard month={month} actual={actual} today={today} categories={cats} readOnly={locked} />}
         </>
       )}
 
@@ -193,7 +200,7 @@ export function MonthPlanDetail(props: { month?: string } = {}) {
                                     : 'Chưa đặt ngày đến hạn'}
                     </span>
                   </span>
-                  {r.active && plan && <Tick done={!!status?.done} label={`Xong ${r.name}`} onClick={() => toggleFixed(r.id)} />}
+                  {r.active && plan && !locked && <Tick done={!!status?.done} label={`Xong ${r.name}`} onClick={() => toggleFixed(r.id)} />}
                 </div>
                 {r.active && <Bar value={paid} max={r.amount} />}
               </li>

@@ -30,7 +30,7 @@ const daysBetween = (from: string, to: string) => Math.round((Date.parse(`${to}T
  * 3. Kế hoạch so với thực tế: nguồn thu, khoản cố định, tiết kiệm, chi linh hoạt (thanh tiến độ).
  * 4. Đối soát số dư (gập lại): từng khoản cộng trừ ra đúng số dư VCB + tiền mặt.
  */
-export function MonthCard(props: { month: string; today: string; result: PlanResult; actual: MonthActual; onEdit?: () => void }) {
+export function MonthCard(props: { month: string; today: string; result: PlanResult; actual: MonthActual; onEdit?: () => void; readOnly?: boolean }) {
   const { actual: a, result: r, month, today } = props
   const wallets = useWallets()
   const [ledger, setLedger] = useState(false)
@@ -148,7 +148,7 @@ export function MonthCard(props: { month: string; today: string; result: PlanRes
             Bây giờ {k(a.flexibleNow)} để tiêu ({changes.join(', ')})
           </p>
         )}
-        {a.extra > 0 && (
+        {a.extra > 0 && !props.readOnly && (
           <button type="button" onClick={() => setSplitting(true)} className="mt-1 text-xs font-bold text-brand-600 underline">
             Tiền dư {k(a.extra)}: tiêu tháng này {k(a.changes.extra)}, để dành {k(Math.max(0, a.unallocated))}. Chia lại
           </button>
@@ -221,7 +221,7 @@ function Compare(props: { label: string; hint: string; value: number; max: numbe
  * V16-12 · Nguồn thu: thanh tiến độ đã nhận / dự kiến (đọc từ giao dịch thu đúng danh mục), tick "Xong" do người dùng bấm
  * khi nguồn đó không về thêm nữa. Tick xong mà thiếu thì tiền linh hoạt giảm theo.
  */
-export function IncomeCard(props: { month: string; actual: MonthActual; today: string; categories: Category[] }) {
+export function IncomeCard(props: { month: string; actual: MonthActual; today: string; categories: Category[]; readOnly?: boolean }) {
   const { actual: a } = props
   const qc = useQueryClient()
   const toast = useToast()
@@ -277,7 +277,7 @@ export function IncomeCard(props: { month: string; actual: MonthActual; today: s
                               : `Ghi thu vào ${cat.name} là Titan cộng vào đây`}
                   </span>
                 </span>
-                <Tick done={s.done} label={`Xong ${s.name}`} onClick={() => toggle(k)} />
+                {!props.readOnly && <Tick done={s.done} label={`Xong ${s.name}`} onClick={() => toggle(k)} />}
               </div>
               <Progress value={s.received} max={s.amount} good />
             </li>
