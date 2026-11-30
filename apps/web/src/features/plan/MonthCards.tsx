@@ -30,7 +30,7 @@ const daysBetween = (from: string, to: string) => Math.round((Date.parse(`${to}T
  * 3. Kế hoạch so với thực tế: nguồn thu, khoản cố định, tiết kiệm, chi linh hoạt (thanh tiến độ).
  * 4. Đối soát số dư (gập lại): từng khoản cộng trừ ra đúng số dư VCB + tiền mặt.
  */
-export function MonthCard(props: { month: string; today: string; result: PlanResult; actual: MonthActual; onEdit: () => void }) {
+export function MonthCard(props: { month: string; today: string; result: PlanResult; actual: MonthActual; onEdit?: () => void }) {
   const { actual: a, result: r, month, today } = props
   const wallets = useWallets()
   const [ledger, setLedger] = useState(false)
@@ -77,6 +77,7 @@ export function MonthCard(props: { month: string; today: string; result: PlanRes
           <h2 className="text-lg font-extrabold">Tháng {Number(month.slice(5, 7))}</h2>
           {fromStart && <p className="text-xs font-semibold text-ink-400">Tính từ ngày {dm(a.startDay)}, ngày bắt đầu dùng Titan</p>}
         </div>
+        {props.onEdit && (
         <button
           type="button"
           onClick={props.onEdit}
@@ -84,6 +85,7 @@ export function MonthCard(props: { month: string; today: string; result: PlanRes
         >
           <Pencil size={14} /> Sửa
         </button>
+        )}
       </div>
 
       {/* 1 · Mỗi ngày được tiêu: kế hoạch ↔ thực tế */}

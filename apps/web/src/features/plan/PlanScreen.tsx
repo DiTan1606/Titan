@@ -34,6 +34,7 @@ export function PlanScreen(props: { openRecap?: 'prev'; openWizard?: boolean; on
     if (openWizard) onWizardOpened?.()
   }, [openWizard, onWizardOpened])
   const [viewing, setViewing] = useState(false)
+  const [pastMonth, setPastMonth] = useState<string | null>(null)
   // V15 · Lần đầu lập kế hoạch mà chưa mở cấu hình chi tiêu lần nào → Két nhắc một lần
   const profile = useProfile()
   const markSeen = useMarkConfigSeen()
@@ -130,28 +131,41 @@ export function PlanScreen(props: { openRecap?: 'prev'; openWizard?: boolean; on
         <section className="flex flex-col gap-2">
           <h2 className="px-1 text-xs font-extrabold tracking-wide text-ink-400 uppercase">Các tháng trước</h2>
           {past.data!.map((m) => (
-            <motion.button
-              key={m.month}
-              type="button"
-              whileTap={{ scale: 0.98 }}
-              onClick={() => setRecapMonth(m.month)}
-              className="card flex items-center gap-3 p-4 text-left"
-            >
-              <span className="grid size-11 place-items-center rounded-2xl bg-[#EEEDFE] text-[#534AB7]">
-                <Clapperboard size={22} strokeWidth={2.4} />
-              </span>
-              <span className="min-w-0 flex-1">
-                <span className="block font-extrabold">{monthTitle(m.month)}</span>
-                <span className="block text-sm text-ink-500">{m.planned ? 'Có kế hoạch · xem lại tổng kết' : 'Không lập kế hoạch'}</span>
-              </span>
-              <ChevronRight size={20} className="text-ink-300" />
-            </motion.button>
+            <div key={m.month} className="card flex items-center gap-2 p-2.5">
+              {/* V16: tháng có kế hoạch → xem lại kế hoạch (ghi bù ngày cuối, tick, chia tiền dư); nút phim → tổng kết */}
+              <motion.button
+                type="button"
+                whileTap={{ scale: 0.98 }}
+                onClick={() => (m.planned ? setPastMonth(m.month) : setRecapMonth(m.month))}
+                className="flex min-w-0 flex-1 items-center gap-3 rounded-2xl p-1.5 text-left active:bg-ink-50"
+              >
+                <span className="grid size-11 shrink-0 place-items-center rounded-2xl bg-brand-50 text-brand-600">
+                  <CalendarCheck size={22} strokeWidth={2.4} />
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="block font-extrabold">{monthTitle(m.month)}</span>
+                  <span className="block text-sm text-ink-500">{m.planned ? 'Xem lại kế hoạch' : 'Không lập kế hoạch'}</span>
+                </span>
+              </motion.button>
+              <button
+                type="button"
+                aria-label={`Tổng kết ${monthTitle(m.month)}`}
+                onClick={() => setRecapMonth(m.month)}
+                className="flex shrink-0 flex-col items-center gap-0.5 rounded-2xl bg-[#EEEDFE] px-3 py-2 text-[#534AB7] active:scale-95"
+              >
+                <Clapperboard size={20} strokeWidth={2.4} />
+                <span className="text-[11px] font-extrabold">Tổng kết</span>
+              </button>
+            </div>
           ))}
         </section>
       )}
 
       <Sheet open={viewing} onClose={() => setViewing(false)} title={`Kế hoạch ${monthTitle(month).toLowerCase()}`} autoFocus={false}>
         <MonthPlanDetail />
+      </Sheet>
+      <Sheet open={!!pastMonth} onClose={() => setPastMonth(null)} title={`Kế hoạch ${monthTitle(pastMonth ?? month).toLowerCase()}`} autoFocus={false}>
+        {pastMonth && <MonthPlanDetail month={pastMonth} />}
       </Sheet>
       <PlanWizard open={setting} month={month} today={today} onClose={() => setSetting(false)} />
       <RecapStory month={recapMonth} onClose={() => setRecapMonth(null)} />

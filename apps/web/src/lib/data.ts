@@ -3,7 +3,7 @@ import { vnDate } from '@shared/quick-entry.ts'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useMemo } from 'react'
 import { computePlan, type DayKind, dayKindsConfig, type DayKindsConfig, monthDays, monthStart, type Spend, weightsOf } from '@shared/budget.ts'
-import { FLOW_SELECT, type Flow, type IncomeSource, type MonthActual, monthPlan, openingBalance, toFlow, toSources } from '@shared/cashflow.ts'
+import { FLOW_SELECT, type Flow, type IncomeSource, type MonthActual, monthPlan, openingBalance, spendableEffect, toFlow, toSources } from '@shared/cashflow.ts'
 import { buildRecap, type RecapTxn } from '@shared/recap.ts'
 import { type BillCounts, walletBills } from './bills'
 import { supabase } from './supabase'
@@ -617,8 +617,31 @@ export function useDayLimits(month: string) {
   })
 }
 
-export function usePlan(today: string) {
-  const month = monthStart(today)
+/** V16 · Giao dịch từ ngày `from` tới nay (để lùi số dư về cuối một tháng đã qua) */
+function useFlowsFrom(from: string | null) {
+  return useQuery({
+    queryKey: ['transactions', 'flows-from', from],
+    enabled: !!from,
+    queryFn: async (): Promise<Flow[]> => {
+      const rows = throwIf(
+        await supabase.from('transactions').select(FLOW_SELECT).is('deleted_at', null).gte('occurred_at', new Date(`${from}T00:00:00+07:00`).toISOString()),
+      )
+      return ((rows ?? []) as unknown as Parameters<typeof toFlow>[0][]).map((r) => toFlow(r, vnDate))
+    },
+  })
+}
+
+/**
+ * Kế hoạch của tháng chứa `realToday`, hoặc của một tháng đã qua (`opts.month`).
+ * Tháng đã qua: "hôm nay" là ngày cuối tháng, số dư lùi về cuối tháng đó (trừ mọi giao dịch sau), không chốt hạn mức.
+ */
+export function usePlan(realToday: string, opts: { month?: string } = {}) {
+  const current = monthStart(realToday)
+  const month = opts.month ?? current
+  const past = month < current
+  const today = past ? monthDays(month).at(-1)! : realToday
+  const nextMonth = past ? nextMonthStart(month) : null
+  const after = useFlowsFrom(nextMonth)
   const plan = useMonthPlan(month)
   const recurring = useRecurringItems()
   const days = useDayPlans(month)
@@ -626,7 +649,9 @@ export function usePlan(today: string) {
   const limits = useDayLimits(month)
   const wallets = useWallets()
   const ready =
-    plan.isSuccess && recurring.isSuccess && days.isSuccess && flows.isSuccess && limits.isSuccess && wallets.isSuccess
+    plan.isSuccess && recurring.isSuccess && days.isSuccess && flows.isSuccess && limits.isSuccess && wallets.isSuccess && (!past || after.isSuccess)
+  // số dư VCB + tiền mặt ở cuối tháng đang xem
+  const balance = spendableBalance(wallets.data) - (past ? (after.data ?? []).reduce((t, f) => t + spendableEffect(f), 0) : 0)
   // V16: cùng monthPlan với cron-notify — dư tháng trước, nguồn thu tự tick, hạn mức theo dòng tiền
   const computed =
     ready && plan.data
@@ -647,7 +672,7 @@ export function usePlan(today: string) {
           fixed: recurring.data.filter((r) => r.active),
           dayKinds: days.data,
           flows: flows.data,
-          balance: spendableBalance(wallets.data),
+          balance,
           buffer: plan.data.buffer,
           frozen: limits.data,
         })
@@ -667,15 +692,15 @@ export function usePlan(today: string) {
   const todayLimit = result ? Math.max(0, result.todayLimit) : null
   const stored = limits.data?.[today]
   useEffect(() => {
-    if (todayLimit === null || todayLimit === stored) return
+    if (past || todayLimit === null || todayLimit === stored) return
     supabase
       .from('day_limits')
       .upsert({ day: today, planned: todayLimit })
       .then(({ error }) => error && console.warn('Chốt hạn mức hôm nay', error.message))
-  }, [today, todayLimit, stored])
+  }, [past, today, todayLimit, stored])
 
   const kinds: DayKindsConfig = plan.data?.kinds ?? dayKindsConfig(null)
-  return { month, ready, plan: plan.data ?? null, result, actual, spends, dayKinds: days.data ?? {}, kinds, limits: limits.data ?? {} }
+  return { month, today, past, ready, plan: plan.data ?? null, result, actual, spends, dayKinds: days.data ?? {}, kinds, limits: limits.data ?? {} }
 }
 
 /** Danh mục cấp 2: tìm theo tên (không phân biệt hoa thường) trong danh mục cha, chưa có thì tạo */
@@ -730,6 +755,12 @@ export async function linkNamedSubcategory(
   return data.id
 }
 
+/** Tháng liền sau của "YYYY-MM-01" */
+export function nextMonthStart(month: string): string {
+  const [y, m] = month.split('-').map(Number)
+  return m === 12 ? `${y + 1}-01-01` : `${y}-${String(m + 1).padStart(2, '0')}-01`
+}
+
 /** Tháng liền trước của "YYYY-MM-01" */
 export function prevMonth(month: string): string {
   const [y, m] = month.split('-').map(Number)
@@ -773,7 +804,19 @@ export function useRecap(month: string | null, today: string) {
         supabase.from('month_plans').select('income, savings, created_at, day_kinds').eq('month', m).maybeSingle(),
         supabase.from('recurring_items').select('id, name, amount, due_day, category_id').eq('active', true),
         supabase.from('day_plans').select('day, kind').gte('day', m).lt('day', end.toISOString().slice(0, 10)),
-        supabase.from('wallet_balances').select('wallet_id, name, balance, kind, wallet:wallets(target, is_savings)').eq('kind', 'fund'),
+        // view wallet_balances không có khóa ngoại tới wallets → lấy target / is_savings bằng truy vấn riêng
+        Promise.all([
+          supabase.from('wallet_balances').select('wallet_id, name, balance').eq('kind', 'fund'),
+          supabase.from('wallets').select('id, target, is_savings').eq('kind', 'fund').is('archived_at', null),
+        ]).then(([b, w]) => {
+          const info = new Map((throwIf(w) ?? []).map((x) => [x.id as string, x]))
+          return {
+            data: (throwIf(b) ?? [])
+              .filter((x) => info.has(x.wallet_id))
+              .map((x) => ({ ...x, target: info.get(x.wallet_id)!.target, is_savings: !!info.get(x.wallet_id)!.is_savings })),
+            error: null,
+          }
+        }),
         supabase.from('day_limits').select('day, planned').gte('day', m).lt('day', end.toISOString().slice(0, 10)),
       ])
       const catName = new Map((throwIf(cats) ?? []).map((c) => [c.id as string, c.name as string]))
@@ -820,7 +863,7 @@ export function useRecap(month: string | null, today: string) {
       }
 
       // Để dành thực tế: chuyển ròng sang ví Tiết kiệm trong tháng
-      const piggy = (throwIf(funds) ?? []).find((f) => (f as unknown as { wallet: { is_savings: boolean } | null }).wallet?.is_savings)
+      const piggy = (funds.data ?? []).find((f) => f.is_savings)
       const actualSavings = piggy ? await savingsFlow(piggy.wallet_id, m) : 0
 
       return buildRecap({
@@ -830,10 +873,7 @@ export function useRecap(month: string | null, today: string) {
         txns,
         prevTotal: (throwIf(prevRows) ?? []).reduce((s, r) => s + Number(r.amount), 0),
         surplus,
-        funds: (throwIf(funds) ?? []).map((f) => {
-          const t = (f as unknown as { wallet: { target: number | null } | null }).wallet?.target ?? null
-          return { name: f.name, balance: Number(f.balance), target: t === null ? null : Number(t) }
-        }),
+        funds: (funds.data ?? []).map((f) => ({ name: f.name, balance: Number(f.balance), target: f.target === null ? null : Number(f.target) })),
       })
     },
   })

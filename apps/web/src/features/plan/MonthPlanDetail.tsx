@@ -21,12 +21,15 @@ import { PlanWizard } from './PlanWizard'
 import { CashLimitNote } from './CashLimitNote'
 import { ExtraCard, IncomeCard, MonthCard, Progress as Bar, Tick } from './MonthCards'
 
-/** V11 · Chi tiết kế hoạch tháng này (V14: mở từ thẻ "Xem kế hoạch tháng này" ở tab Kế hoạch) */
-export function MonthPlanDetail() {
-  const { today } = useVnDays()
-  const { month, plan, result, actual, spends, kinds, dayKinds } = usePlan(today)
+/**
+ * V11 · Chi tiết kế hoạch tháng (V14: mở từ thẻ "Xem kế hoạch tháng này" ở tab Kế hoạch).
+ * V16: xem lại được tháng đã qua (`month`): chỉ xem, vẫn tick khoản cố định / nguồn thu và chia tiền dư được.
+ */
+export function MonthPlanDetail(props: { month?: string } = {}) {
+  const { today: realToday } = useVnDays()
+  const { month, today, past, plan, result, actual, spends, kinds, dayKinds } = usePlan(realToday, { month: props.month })
   const saved = useSavingsProgress(month)
-  const lastDay = today === monthDays(month).at(-1)
+  const lastDay = past || today === monthDays(month).at(-1)
   const recurring = useRecurringItems()
   const categories = useCategories()
   const budgets = useCategoryBudgets()
@@ -85,7 +88,22 @@ export function MonthPlanDetail() {
     <div className="flex flex-col gap-4 pb-4">
       {result && (
         <>
-          {/* Giống thẻ Trang chủ: nút loại ngày cùng hàng số tiền, thanh tiến độ; vượt mức thì thẻ vàng */}
+          {past ? (
+            <section className="card flex items-center gap-3 p-4">
+              <span className="grid size-11 shrink-0 place-items-center rounded-2xl bg-ink-100 text-ink-500">
+                <Lock size={20} strokeWidth={2.4} />
+              </span>
+              <span className="min-w-0 flex-1">
+                <span className="block font-extrabold">Tháng {Number(month.slice(5, 7))} đã kết thúc</span>
+                <span className="block text-sm text-ink-500">
+                  Chi linh hoạt {formatVnd(result.flexibleSpent)} / {formatVnd(result.flexibleBudget)}
+                  {result.surplus + result.todayLeft !== 0 &&
+                    ` · hũ dư ${result.surplus + result.todayLeft > 0 ? '+' : '−'}${formatVnd(Math.abs(result.surplus + result.todayLeft))}`}
+                </span>
+              </span>
+            </section>
+          ) : (
+          // Giống thẻ Trang chủ: nút loại ngày cùng hàng số tiền, thanh tiến độ; vượt mức thì thẻ vàng
           <section
             className={`rounded-[1.75rem] border-b-[6px] px-5 pt-4 pb-4 transition-colors duration-500 ${
               result.todayLeft >= 0 ? 'border-brand-600 bg-brand-400 text-white' : 'border-attn-400 bg-attn-200 text-attn-800'
@@ -105,19 +123,20 @@ export function MonthPlanDetail() {
               </span>
             )}
           </section>
+          )}
 
           <DailyLimits
             days={result.days}
             kinds={kinds}
             startDay={actual?.startDay ?? plan!.createdDay}
             onOpen={setSummaryDay}
-            onLong={setPickDay}
-            onHint={() => toast('Nhấn giữ một ngày để đổi loại ngày')}
+            onLong={past ? () => {} : setPickDay}
+            onHint={() => (past ? undefined : toast('Nhấn giữ một ngày để đổi loại ngày'))}
           />
           <DaySummarySheet day={summaryDay} kinds={kinds} beforePlan={!!summaryDay && summaryDay.date < (actual?.startDay ?? plan!.createdDay)} onClose={() => setSummaryDay(null)} />
           <KindPicker day={pickDay?.date ?? null} current={pickDay?.kind ?? 'normal'} kinds={kinds} onPick={pickKind} onClose={() => setPickDay(null)} />
 
-          {actual && <MonthCard month={month} today={today} result={result} actual={actual} onEdit={() => setEditingPlan(true)} />}
+          {actual && <MonthCard month={month} today={today} result={result} actual={actual} onEdit={past ? undefined : () => setEditingPlan(true)} />}
           {actual && <ExtraCard month={month} actual={actual} />}
           {actual && <IncomeCard month={month} actual={actual} today={today} categories={cats} />}
         </>
