@@ -284,8 +284,34 @@ export function IncomeCard(props: { month: string; actual: MonthActual; today: s
           )
         })}
       </ul>
-      {a.unexpected > 0 && (
-        <p className="mt-1 text-sm font-semibold text-ink-500">Thu ngoài dự kiến: {formatVnd(a.unexpected)}</p>
+      {a.unexpectedFlows.length > 0 && (
+        <div className="mt-2 border-t-2 border-ink-100 pt-3">
+          <div className="flex items-baseline justify-between gap-2">
+            <h3 className="font-extrabold">Thu ngoài dự kiến</h3>
+            <span className="num font-extrabold text-brand-600">+{formatVnd(a.unexpected)}</span>
+          </div>
+          <ul className="mt-1">
+            {a.unexpectedFlows.map((f, k) => {
+              const cat = props.categories.find((c) => c.id === f.categoryId)
+              const parent = cat?.parentId ? props.categories.find((c) => c.id === cat.parentId) : null
+              const catLabel = cat ? (parent ? `${parent.name} → ${cat.name}` : cat.name) : 'Chưa có danh mục'
+              return (
+                <li key={k} className="flex items-center gap-3 py-2">
+                  <CategoryIcon category={cat} categories={props.categories} size={34} />
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-sm font-bold">{f.note || catLabel}</span>
+                    <span className="block truncate text-xs text-ink-500">
+                      {f.date.slice(8, 10)}/{f.date.slice(5, 7)}
+                      {f.note ? ` · ${catLabel}` : ''}
+                    </span>
+                  </span>
+                  <span className="num shrink-0 text-sm font-extrabold text-brand-600">+{formatVnd(f.amount)}</span>
+                </li>
+              )
+            })}
+          </ul>
+          <p className="text-xs text-ink-400">Tiền thu không khớp danh mục chi tiết của nguồn nào ở trên.</p>
+        </div>
       )}
     </section>
   )

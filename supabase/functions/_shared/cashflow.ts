@@ -16,6 +16,8 @@ export type Flow = {
   parentId: string | null
   /** 'reconcile' = điều chỉnh số dư */
   source: string
+  /** mô tả / nơi giao dịch (để liệt kê, không dùng để tính) */
+  note?: string | null
 }
 
 /**
@@ -53,16 +55,21 @@ const isIncome = (f: Flow) => f.type === 'income' && spendable(f.from) && f.sour
  * cộng cho nguồn đó; nhiều nguồn cùng danh mục thì lấp lần lượt theo ngày dự kiến, nguồn cuối nhận phần vượt.
  * Tiền thu không khớp nguồn nào là "Thu ngoài dự kiến". Tick do người dùng bấm.
  */
-export function matchIncomes(sources: IncomeSource[], flows: Flow[]): { sources: SourceStatus[]; unexpected: number } {
+export function matchIncomes(
+  sources: IncomeSource[],
+  flows: Flow[],
+): { sources: SourceStatus[]; unexpected: number; unexpectedFlows: Flow[] } {
   const order = sources.map((s, i) => ({ s, i })).sort((a, b) => (a.s.day ?? 99) - (b.s.day ?? 99))
   const got = sources.map(() => 0)
   let unexpected = 0
+  const unexpectedFlows: Flow[] = []
   // V16-15: đúng danh mục (chi tiết) của nguồn; thu vào danh mục lớn là thu ngoài dự kiến
   const matches = (s: IncomeSource, f: Flow) => !!s.categoryId && s.categoryId === f.categoryId
   for (const f of flows.filter(isIncome)) {
     const mine = order.filter(({ s }) => matches(s, f))
     if (!mine.length) {
       unexpected += f.amount
+      unexpectedFlows.push(f)
       continue
     }
     let left = f.amount
@@ -73,7 +80,7 @@ export function matchIncomes(sources: IncomeSource[], flows: Flow[]): { sources:
     }
     got[mine[mine.length - 1].i] += left
   }
-  return { sources: sources.map((s, i) => ({ ...s, received: got[i], done: !!s.done })), unexpected }
+  return { sources: sources.map((s, i) => ({ ...s, received: got[i], done: !!s.done })), unexpected, unexpectedFlows }
 }
 
 export type MonthActual = {
@@ -96,6 +103,8 @@ export type MonthActual = {
   opening: number
   received: number
   unexpected: number
+  /** V16 · từng khoản thu ngoài dự kiến (mới nhất trước) */
+  unexpectedFlows: Flow[]
   fixedPaid: number
   /** tiền chuyển vào tiết kiệm & các quỹ (trừ phần rút ra) */
   savingsNet: number
@@ -229,6 +238,7 @@ export function monthPlan(args: {
       opening,
       received,
       unexpected: matched.unexpected,
+      unexpectedFlows: [...matched.unexpectedFlows].sort((x, y) => (x.date < y.date ? 1 : x.date > y.date ? -1 : 0)),
       fixedPaid: result.fixedPaid,
       savingsNet,
       flexSpent: result.flexibleSpent,
@@ -248,13 +258,15 @@ export function monthPlan(args: {
 
 /** Cột cần lấy cho Flow (wallet / to_wallet nối theo khóa ngoại kép, category để biết danh mục cha) */
 export const FLOW_SELECT =
-  'type, amount, occurred_at, source, category_id, category:categories(parent_id), wallet:wallets!transactions_wallet_id_user_id_fkey(kind), to_wallet:wallets!transactions_to_wallet_id_user_id_fkey(kind)'
+  'type, amount, occurred_at, source, description, merchant, category_id, category:categories(parent_id), wallet:wallets!transactions_wallet_id_user_id_fkey(kind), to_wallet:wallets!transactions_to_wallet_id_user_id_fkey(kind)'
 
 type FlowRowRaw = {
   type: FlowType
   amount: number | string
   occurred_at: string
   source: string
+  description?: string | null
+  merchant?: string | null
   category_id: string | null
   category: { parent_id: string | null } | null
   wallet: { kind: WalletKind } | null
@@ -270,6 +282,7 @@ export const toFlow = (r: FlowRowRaw, vnDate: (d: Date) => string): Flow => ({
   categoryId: r.category_id,
   parentId: r.category?.parent_id ?? null,
   source: r.source,
+  note: r.description?.trim() || r.merchant?.trim() || null,
 })
 
 /** income_sources (jsonb) → nguồn thu; bản cũ chỉ có name + amount */

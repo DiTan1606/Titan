@@ -41,6 +41,7 @@ function Field(props: { label: string; hint?: string; children: React.ReactNode 
 // Khoản cố định: tạo / sửa / tắt / xóa
 // ─────────────────────────────────────────────────────────────
 export function RecurringSheet(props: {
+  month: string
   item: RecurringItem | 'new' | null
   categories: Category[]
   recurring?: RecurringItem[]
@@ -56,6 +57,7 @@ export function RecurringSheet(props: {
 }
 
 function RecurringForm(props: {
+  month: string
   item: RecurringItem | null
   categories: Category[]
   recurring?: RecurringItem[]
@@ -130,8 +132,17 @@ function RecurringForm(props: {
           onClick={() => {
             run(
               async () => {
-                // chỉ đổi tên danh mục chi tiết khi không khoản nào khác dùng chung
-                const shared = (props.recurring ?? []).some((r) => r.id !== props.item?.id && r.categoryId === props.item?.categoryId)
+                // chỉ đổi tên danh mục chi tiết khi không khoản nào khác (kể cả của tháng khác) dùng chung
+                let shared = false
+                if (props.item?.categoryId) {
+                  const other = await supabase
+                    .from('recurring_items')
+                    .select('id', { count: 'exact', head: true })
+                    .eq('category_id', props.item.categoryId)
+                    .neq('id', props.item.id)
+                  if (other.error) return { error: other.error }
+                  shared = (other.count ?? 0) > 0
+                }
                 let category_id: string
                 try {
                   category_id = await linkNamedSubcategory(parentId!, name, props.categories, {
@@ -142,7 +153,7 @@ function RecurringForm(props: {
                   return { error: { message: (e as Error).message } }
                 }
                 props.onCreatedCategory()
-                const row = { name: name.trim(), amount: amount ?? 0, due_day: day, category_id, active }
+                const row = { month: props.month, name: name.trim(), amount: amount ?? 0, due_day: day, category_id, active }
                 return props.item
                   ? supabase.from('recurring_items').update(row).eq('id', props.item.id)
                   : supabase.from('recurring_items').insert(row)
@@ -151,56 +162,6 @@ function RecurringForm(props: {
               props.onClose,
             )
           }}
-        >
-          Lưu
-        </Button>
-      </div>
-    </div>
-  )
-}
-
-// ─────────────────────────────────────────────────────────────
-// Ngân sách cho một danh mục cấp 1
-// ─────────────────────────────────────────────────────────────
-export function BudgetSheet(props: { category: Category | null; current: number | null; onClose: () => void }) {
-  return (
-    <Sheet open={!!props.category} onClose={props.onClose} title={`Ngân sách · ${props.category?.name ?? ''}`}>
-      {props.category && <BudgetForm key={props.category.id} {...props} category={props.category} />}
-    </Sheet>
-  )
-}
-
-function BudgetForm(props: { category: Category; current: number | null; onClose: () => void }) {
-  const { busy, run } = useSaver()
-  const [amount, setAmount] = useState<number | null>(props.current)
-  return (
-    <div className="flex flex-col gap-4">
-      <Field label="Tối đa mỗi tháng">
-        <MoneyInput value={amount} onChange={setAmount} />
-      </Field>
-      <div className="flex gap-2">
-        {props.current !== null && (
-          <Button
-            variant="danger"
-            disabled={busy}
-            onClick={() =>
-              run(() => supabase.from('category_budgets').delete().eq('category_id', props.category.id), 'Đã bỏ ngân sách', props.onClose)
-            }
-          >
-            Bỏ
-          </Button>
-        )}
-        <Button
-          variant="primary"
-          full
-          disabled={busy || !amount}
-          onClick={() =>
-            run(
-              () => supabase.from('category_budgets').upsert({ category_id: props.category.id, amount: amount ?? 0 }),
-              'Đã lưu ngân sách',
-              props.onClose,
-            )
-          }
         >
           Lưu
         </Button>

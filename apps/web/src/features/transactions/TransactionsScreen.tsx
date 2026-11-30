@@ -203,7 +203,7 @@ export function TransactionsScreen() {
                       txn={t}
                       categories={cats}
                       direction={directionFor(t, x.id)}
-                      fixed={!!t.categoryId && !!dayFlex?.fixed.has(t.categoryId)}
+                      fixed={!!dayFlex?.isFixed(g.day, t.categoryId)}
                       onClick={() => setEditing(t)}
                     />
                   ))}

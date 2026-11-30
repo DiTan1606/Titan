@@ -22,6 +22,8 @@ import {
   useDayLimits,
   useProfile,
   useRecurringItems,
+  usePreviousPlanItems,
+  copyRecurringItems,
   useRefreshMoney,
   useWallets,
 } from '../../lib/data'
@@ -83,7 +85,7 @@ const src = (name: string, amount: number | null, day: number | null = null, cat
 /**
  * V14 · Lập / sửa kế hoạch tháng từng bước (giống thiết lập ban đầu), có linh vật két Titan dẫn đường:
  * nguồn tiền → khoản cố định → để dành → các loại ngày → ngân sách danh mục → chốt.
- * Khoản cố định và loại ngày lưu ngay khi đổi (dùng chung mọi tháng); còn lại lưu khi bấm Chốt.
+ * Khoản cố định và loại ngày lưu ngay khi đổi (riêng từng tháng, tháng mới chọn dùng lại mục của tháng trước); còn lại lưu khi bấm Chốt.
  */
 export function PlanWizard(props: { open: boolean; month: string; today: string; onClose: () => void }) {
   if (!props.open) return null
@@ -100,9 +102,10 @@ function Wizard(props: { month: string; today: string; onClose: () => void }) {
   const lastSpends = useMonthSpends(prevMonth(month))
   const monthSpends = useMonthSpends(month)
   const limits = useDayLimits(month)
-  const recurring = useRecurringItems()
+  const recurring = useRecurringItems(month)
   const categories = useCategories()
-  const budgets = useCategoryBudgets()
+  const budgets = useCategoryBudgets(month)
+  const previous = usePreviousPlanItems(month)
   const dayPlans = useDayPlans(month)
   const profile = useProfile()
   const wallets = useWallets()
@@ -228,6 +231,23 @@ function Wizard(props: { month: string; today: string; onClose: () => void }) {
     await qc.invalidateQueries({ queryKey: ['plan'] })
   }
 
+  // V16 · Dùng lại khoản cố định của tháng trước: các khoản chưa có (theo tên) trong tháng này
+  const reusable = (previous.data?.items ?? []).filter(
+    (p) => !(recurring.data ?? []).some((r) => r.name.trim().toLowerCase() === p.name.trim().toLowerCase()),
+  )
+  const [copying, setCopying] = useState(false)
+  async function reuse(items: RecurringItem[]) {
+    setCopying(true)
+    try {
+      await copyRecurringItems(month, items)
+      await qc.invalidateQueries({ queryKey: ['plan'] })
+    } catch (e) {
+      toast((e as Error).message, { tone: 'error' })
+    } finally {
+      setCopying(false)
+    }
+  }
+
   const [pickDay, setPickDay] = useState<string | null>(null)
   async function pickKind(kind: DayKind) {
     const d = pickDay
@@ -284,14 +304,14 @@ function Wizard(props: { month: string; today: string; onClose: () => void }) {
 
       // Ngân sách danh mục: lưu mức mới, bỏ mức đã xóa
       const before = budgets.data ?? new Map<string, number>()
-      const upserts = [...(caps ?? new Map())].filter(([, v]) => v && v > 0).map(([category_id, amount]) => ({ category_id, amount }))
+      const upserts = [...(caps ?? new Map())].filter(([, v]) => v && v > 0).map(([category_id, amount]) => ({ month, category_id, amount }))
       const removed = [...before.keys()].filter((id) => !(caps?.get(id) ?? 0))
       if (upserts.length) {
         const r = await supabase.from('category_budgets').upsert(upserts)
         if (r.error) throw new Error(r.error.message)
       }
       if (removed.length) {
-        const r = await supabase.from('category_budgets').delete().in('category_id', removed)
+        const r = await supabase.from('category_budgets').delete().eq('month', month).in('category_id', removed)
         if (r.error) throw new Error(r.error.message)
       }
 
@@ -532,8 +552,45 @@ function Wizard(props: { month: string; today: string; onClose: () => void }) {
                   >
                     <Plus size={18} /> Thêm khoản cố định
                   </button>
+                  {reusable.length > 0 && previous.data?.itemsMonth && (
+                    <div className="card flex flex-col gap-2 p-3">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-sm font-extrabold text-ink-600">Dùng lại từ {monthTitle(previous.data.itemsMonth).toLowerCase()}</span>
+                        <button
+                          type="button"
+                          disabled={copying}
+                          onClick={() => reuse(reusable)}
+                          className="shrink-0 rounded-xl border-2 border-brand-200 bg-brand-50 px-2 py-1 text-xs font-extrabold text-brand-700 disabled:opacity-50"
+                        >
+                          Chọn hết
+                        </button>
+                      </div>
+                      {reusable.map((r) => (
+                        <div key={r.id} className="flex items-center gap-3">
+                          <CategoryIcon category={cats.find((c) => c.id === r.categoryId)} categories={cats} size={32} />
+                          <span className="min-w-0 flex-1">
+                            <span className="block truncate text-sm font-bold">{r.name}</span>
+                            <span className="num block text-xs text-ink-500">
+                              {formatVnd(r.amount)}
+                              {r.dueDay ? ` · ngày ${r.dueDay}` : ''}
+                            </span>
+                          </span>
+                          <button
+                            type="button"
+                            disabled={copying}
+                            aria-label={`Dùng lại ${r.name}`}
+                            onClick={() => reuse([r])}
+                            className="grid size-9 shrink-0 place-items-center rounded-xl border-2 border-ink-200 bg-white text-ink-500 active:bg-ink-50 disabled:opacity-50"
+                          >
+                            <Plus size={18} />
+                          </button>
+                        </div>
+                      ))}
+                      <p className="text-xs text-ink-400">Bấm + để chép sang tháng này. Sửa ở tháng này không đổi tháng cũ.</p>
+                    </div>
+                  )}
                   <p className="px-1 text-xs text-ink-500">
-                    "Đã trả": khoản đã trả xong tháng này (kể cả trước khi dùng Titan), không giữ tiền nữa. Công tắc tắt: tháng này và các tháng sau không trả.
+                    "Đã trả": khoản đã trả xong tháng này (kể cả trước khi dùng Titan), không giữ tiền nữa. Công tắc tắt: tháng này không trả khoản đó.
                   </p>
                   <Total label="Khoản cố định còn giữ tiền" value={fixedTotal} />
                 </>
@@ -607,6 +664,15 @@ function Wizard(props: { month: string; today: string; onClose: () => void }) {
                 </>
               ) : step === 'budgets' ? (
                 <>
+                  {previous.data?.budgetsMonth && previous.data.budgets.size > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setCaps(new Map<string, number | null>([...(caps ?? new Map()), ...previous.data!.budgets]))}
+                      className="flex h-11 items-center justify-center gap-2 rounded-2xl border-2 border-brand-200 bg-brand-50 text-sm font-bold text-brand-700"
+                    >
+                      Dùng lại ngân sách {monthTitle(previous.data.budgetsMonth).toLowerCase()}
+                    </button>
+                  )}
                   {budgetCats.map((c) => (
                     <div key={c.id} className="card flex items-center gap-3 p-3">
                       <CategoryIcon category={c} categories={cats} size={36} />
@@ -667,7 +733,7 @@ function Wizard(props: { month: string; today: string; onClose: () => void }) {
 
       <KindPicker day={pickDay} current={pickDay ? kindOf(pickDay) : 'normal'} kinds={kinds} onPick={pickKind} onClose={() => setPickDay(null)} />
       <FundAccountSheet fund={settingUpPiggy && piggy ? piggy : null} onClose={() => setSettingUpPiggy(false)} />
-      <RecurringSheet item={editingItem} categories={cats} recurring={recurring.data} onClose={() => setEditingItem(null)} onCreatedCategory={refresh} />
+      <RecurringSheet month={month} item={editingItem} categories={cats} recurring={recurring.data} onClose={() => setEditingItem(null)} onCreatedCategory={refresh} />
     </motion.div>
   )
 }

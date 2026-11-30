@@ -32,9 +32,9 @@ export function MonthPlanDetail(props: { month?: string } = {}) {
   const lastDay = past || today === monthDays(month).at(-1)
   // V16: tháng đã qua vẫn sửa được cho tới khi mở Tổng kết (chốt tháng)
   const locked = !!plan?.lockedAt
-  const recurring = useRecurringItems()
+  const recurring = useRecurringItems(month)
   const categories = useCategories()
-  const budgets = useCategoryBudgets()
+  const budgets = useCategoryBudgets(month)
   const qc = useQueryClient()
   const toast = useToast()
   const [editingPlan, setEditingPlan] = useState(false)

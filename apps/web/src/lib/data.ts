@@ -235,11 +235,30 @@ export function useWalletTransactions(opts: { walletId: string | undefined; from
  * Chi linh hoạt = chi tiêu (không phải điều chỉnh số dư) không thuộc danh mục của khoản cố định đang dùng.
  */
 export function useDayFlex(range: { from: string; to: string }) {
-  const recurring = useRecurringItems()
-  const fixed = useMemo(
-    () => new Set((recurring.data ?? []).filter((r) => r.active && r.categoryId).map((r) => r.categoryId!)),
-    [recurring.data],
-  )
+  // V16: khoản cố định theo từng tháng → danh mục cố định tính theo tháng của ngày
+  const recurring = useQuery({
+    queryKey: ['plan', 'recurring-range', range.from, range.to],
+    queryFn: async () =>
+      (
+        throwIf(
+          await supabase
+            .from('recurring_items')
+            .select('month, category_id')
+            .eq('active', true)
+            .not('category_id', 'is', null)
+            .gte('month', monthStart(range.from))
+            .lt('month', range.to),
+        ) ?? []
+      ).map((r) => ({ month: r.month as string, categoryId: r.category_id as string })),
+  })
+  const fixedByMonth = useMemo(() => {
+    const m = new Map<string, Set<string>>()
+    for (const r of recurring.data ?? []) {
+      if (!m.has(r.month)) m.set(r.month, new Set())
+      m.get(r.month)!.add(r.categoryId)
+    }
+    return m
+  }, [recurring.data])
   const q = useQuery({
     queryKey: ['transactions', 'day-flex', range.from, range.to],
     queryFn: async () => {
@@ -263,10 +282,11 @@ export function useDayFlex(range: { from: string; to: string }) {
   })
   return useMemo(() => {
     if (!q.data || !recurring.isSuccess) return null
+    const isFixed = (day: string, categoryId: string | null) => !!categoryId && !!fixedByMonth.get(monthStart(day))?.has(categoryId)
     const flex: Record<string, number> = {}
-    for (const s of q.data.spends) if (!(s.categoryId && fixed.has(s.categoryId))) flex[s.day] = (flex[s.day] ?? 0) + s.amount
-    return { flex, limits: q.data.limits, fixed }
-  }, [q.data, recurring.isSuccess, fixed])
+    for (const s of q.data.spends) if (!isFixed(s.day, s.categoryId)) flex[s.day] = (flex[s.day] ?? 0) + s.amount
+    return { flex, limits: q.data.limits, isFixed }
+  }, [q.data, recurring.isSuccess, fixedByMonth])
 }
 
 /** V16 · Giao dịch của nhiều ví cùng lúc (trang Giao dịch: VCB + tiền mặt), mới nhất trước */
@@ -446,22 +466,66 @@ export type RecurringItem = {
   active: boolean
 }
 
-export function useRecurringItems() {
+const toRecurring = (r: { id: string; name: string; amount: number; due_day: number | null; category_id: string | null; active: boolean }): RecurringItem => ({
+  id: r.id,
+  name: r.name,
+  amount: Number(r.amount),
+  dueDay: r.due_day,
+  categoryId: r.category_id,
+  active: r.active,
+})
+
+/** V16 · Khoản cố định của một tháng (mỗi tháng một bản riêng) */
+export function useRecurringItems(month: string) {
   return useQuery({
-    queryKey: ['plan', 'recurring'],
+    queryKey: ['plan', 'recurring', month],
     queryFn: async (): Promise<RecurringItem[]> =>
       (
-        throwIf(await supabase.from('recurring_items').select('id, name, amount, due_day, category_id, active').order('due_day')) ??
-        []
-      ).map((r) => ({
-        id: r.id,
-        name: r.name,
-        amount: Number(r.amount),
-        dueDay: r.due_day,
-        categoryId: r.category_id,
-        active: r.active,
-      })),
+        throwIf(
+          await supabase.from('recurring_items').select('id, name, amount, due_day, category_id, active').eq('month', month).order('due_day'),
+        ) ?? []
+      ).map(toRecurring),
   })
+}
+
+/**
+ * V16 · Tháng gần nhất trước `month` có khoản cố định / ngân sách, để tháng mới chọn dùng lại.
+ * null khi chưa có tháng nào.
+ */
+export function usePreviousPlanItems(month: string) {
+  return useQuery({
+    queryKey: ['plan', 'previous-items', month],
+    queryFn: async () => {
+      const [items, caps] = await Promise.all([
+        supabase.from('recurring_items').select('month').lt('month', month).order('month', { ascending: false }).limit(1).maybeSingle(),
+        supabase.from('category_budgets').select('month').lt('month', month).order('month', { ascending: false }).limit(1).maybeSingle(),
+      ])
+      const itemsMonth = (throwIf(items)?.month as string | undefined) ?? null
+      const capsMonth = (throwIf(caps)?.month as string | undefined) ?? null
+      const [rows, budgetRows] = await Promise.all([
+        itemsMonth
+          ? supabase.from('recurring_items').select('id, name, amount, due_day, category_id, active').eq('month', itemsMonth).order('due_day')
+          : null,
+        capsMonth ? supabase.from('category_budgets').select('category_id, amount').eq('month', capsMonth) : null,
+      ])
+      return {
+        itemsMonth,
+        items: rows ? (throwIf(rows) ?? []).map(toRecurring) : [],
+        budgetsMonth: capsMonth,
+        budgets: new Map((budgetRows ? (throwIf(budgetRows) ?? []) : []).map((r) => [r.category_id as string, Number(r.amount)])),
+      }
+    },
+  })
+}
+
+/** V16 · Chép các khoản cố định của tháng trước sang `month` (mục mới, sửa riêng được) */
+export async function copyRecurringItems(month: string, items: RecurringItem[]) {
+  if (!items.length) return
+  throwIf(
+    await supabase.from('recurring_items').insert(
+      items.map((r) => ({ month, name: r.name, amount: r.amount, due_day: r.dueDay, category_id: r.categoryId, active: true })),
+    ),
+  )
 }
 
 export function useMonthPlan(month: string) {
@@ -599,12 +663,13 @@ export function useMonthSpends(month: string) {
   })
 }
 
-export function useCategoryBudgets() {
+/** V16 · Ngân sách danh mục của một tháng */
+export function useCategoryBudgets(month: string) {
   return useQuery({
-    queryKey: ['plan', 'category-budgets'],
+    queryKey: ['plan', 'category-budgets', month],
     queryFn: async () =>
       new Map(
-        (throwIf(await supabase.from('category_budgets').select('category_id, amount')) ?? []).map((r) => [
+        (throwIf(await supabase.from('category_budgets').select('category_id, amount').eq('month', month)) ?? []).map((r) => [
           r.category_id as string,
           Number(r.amount),
         ]),
@@ -652,7 +717,7 @@ export function usePlan(realToday: string, opts: { month?: string } = {}) {
   const nextMonth = past ? nextMonthStart(month) : null
   const after = useFlowsFrom(nextMonth)
   const plan = useMonthPlan(month)
-  const recurring = useRecurringItems()
+  const recurring = useRecurringItems(month)
   const days = useDayPlans(month)
   const flows = useMonthFlows(month)
   const limits = useDayLimits(month)
@@ -817,7 +882,7 @@ export function useRecap(month: string | null, today: string) {
           .lt('occurred_at', prev.end),
         supabase.from('categories').select('id, name'),
         supabase.from('month_plans').select('income, savings, created_at, day_kinds').eq('month', m).maybeSingle(),
-        supabase.from('recurring_items').select('id, name, amount, due_day, category_id').eq('active', true),
+        supabase.from('recurring_items').select('id, name, amount, due_day, category_id').eq('month', m).eq('active', true),
         supabase.from('day_plans').select('day, kind').gte('day', m).lt('day', end.toISOString().slice(0, 10)),
         // view wallet_balances không có khóa ngoại tới wallets → lấy target / is_savings bằng truy vấn riêng
         Promise.all([

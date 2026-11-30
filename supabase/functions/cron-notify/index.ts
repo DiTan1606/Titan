@@ -98,7 +98,7 @@ async function loadPlanContext(db: SupabaseClient, userId: string, today: string
       .eq('user_id', userId)
       .eq('month', month)
       .maybeSingle(),
-    db.from('recurring_items').select('id, name, amount, due_day, category_id').eq('user_id', userId).eq('active', true),
+    db.from('recurring_items').select('id, name, amount, due_day, category_id').eq('user_id', userId).eq('month', month).eq('active', true),
     db.from('day_plans').select('day, kind').eq('user_id', userId).gte('day', month).lt('day', vnDate(end)),
     db
       .from('transactions')
@@ -113,7 +113,7 @@ async function loadPlanContext(db: SupabaseClient, userId: string, today: string
       .eq('user_id', userId)
       .is('deleted_at', null)
       .eq('status', 'pending'),
-    db.from('category_budgets').select('amount, category:categories(id, name)').eq('user_id', userId),
+    db.from('category_budgets').select('amount, category:categories(id, name)').eq('user_id', userId).eq('month', month),
     db.from('day_limits').select('day, planned').eq('user_id', userId).gte('day', month).lt('day', vnDate(end)),
     db.from('wallet_balances').select('kind, balance').eq('user_id', userId).in('kind', ['bank', 'cash']),
   ])
